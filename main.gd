@@ -3,12 +3,17 @@ extends Control
 
 const Ejemplos := preload("res://ejemplos.gd")
 const GUARDADO := "user://codigo.gd"
+const FONDO := Color("0e1117")
+const PANEL := Color("151a24")
+const BORDE := Color("252c3a")
+const AZUL := Color("3d7bb0")
 
 ## Recibe prints y errores del motor. Puede llamarse desde otros hilos.
 class Captura extends Logger:
 	var _mutex := Mutex.new()
 	var _cola: Array = []
 	var desfase := 0  # líneas añadidas antes del código del usuario
+	var linea_error := 0  # primera línea con error, para marcarla en el editor
 
 	func _log_message(message: String, error: bool) -> void:
 		_meter(message.strip_edges(false, true), Color.SALMON if error else Color.WHITE)
@@ -19,6 +24,8 @@ class Captura extends Logger:
 		var texto := rationale if not rationale.is_empty() else code
 		if file.begins_with("gdscript://"):
 			texto = "Línea %d: %s" % [line - desfase, texto]
+			if error_type != Logger.ERROR_TYPE_WARNING and linea_error == 0:
+				linea_error = line - desfase
 		var es_aviso := error_type == Logger.ERROR_TYPE_WARNING
 		_meter(texto, Color.KHAKI if es_aviso else Color.SALMON)
 
@@ -57,6 +64,11 @@ func _exit_tree() -> void:
 func _process(_delta: float) -> void:
 	for linea in _captura.sacar():
 		_escribir(linea[0], linea[1])
+	var n := _captura.linea_error - 1
+	if n >= 0 and n < _editor.get_line_count():
+		_captura.linea_error = 0
+		_editor.set_line_background_color(n, Color(1, 0.42, 0.42, 0.25))
+		_editor.set_caret_line(n)
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
@@ -67,14 +79,19 @@ func _input(event: InputEvent) -> void:
 # --- Interfaz ---
 
 func _crear_interfaz() -> void:
+	theme = _tema()
+	var fondo := ColorRect.new()
+	fondo.color = FONDO
+	add_child(fondo)
+	fondo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var raiz := VBoxContainer.new()
 	add_child(raiz)
-	raiz.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	raiz.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
 
 	var barra := HBoxContainer.new()
 	raiz.add_child(barra)
-	_boton(barra, "▶ Ejecutar (Ctrl+Enter)", ejecutar)
-	_boton(barra, "■ Detener", detener)
+	_boton(barra, "Ejecutar (Ctrl+Enter)", ejecutar, AZUL)
+	_boton(barra, "Detener", detener)
 
 	var lista := OptionButton.new()
 	lista.add_item("Ejemplos...")
@@ -89,6 +106,8 @@ func _crear_interfaz() -> void:
 
 	_boton(barra, "Compartir", _compartir)
 	_boton(barra, "Limpiar salida", func(): _salida.clear())
+	_boton(barra, "A -", func(): _letra(-2))
+	_boton(barra, "A +", func(): _letra(2))
 
 	var columnas := HSplitContainer.new()
 	columnas.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -100,6 +119,8 @@ func _crear_interfaz() -> void:
 	_editor.indent_automatic = true
 	_editor.auto_brace_completion_enabled = true
 	_editor.syntax_highlighter = _resaltador()
+	_editor.highlight_current_line = true
+	_editor.text_changed.connect(_quitar_marcas)
 	columnas.add_child(_editor)
 
 	var derecha := VSplitContainer.new()
@@ -114,9 +135,22 @@ func _crear_interfaz() -> void:
 	_vista.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed:
 			_vista.grab_focus())
-	derecha.add_child(_vista)
+	derecha.add_child(_titulo("VISTA 2D  (clic aquí para usar el teclado)"))
+	var cuadro := ColorRect.new()
+	cuadro.color = PANEL
+	cuadro.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cuadro.size_flags_stretch_ratio = 2.0
+	cuadro.draw.connect(func():
+		for x in range(0, int(cuadro.size.x), 50):
+			cuadro.draw_line(Vector2(x, 0), Vector2(x, cuadro.size.y), BORDE)
+		for y in range(0, int(cuadro.size.y), 50):
+			cuadro.draw_line(Vector2(0, y), Vector2(cuadro.size.x, y), BORDE))
+	derecha.add_child(cuadro)
+	cuadro.add_child(_vista)
+	_vista.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_viewport = SubViewport.new()
+	_viewport.transparent_bg = true
 	_viewport.physics_object_picking = true
 	_viewport.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_vista.add_child(_viewport)
@@ -125,6 +159,7 @@ func _crear_interfaz() -> void:
 	abajo.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	derecha.add_child(abajo)
 
+	abajo.add_child(_titulo("SALIDA"))
 	_salida = RichTextLabel.new()
 	_salida.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_salida.scroll_following = true
@@ -137,8 +172,42 @@ func _crear_interfaz() -> void:
 	_entrada.text_submitted.connect(_evaluar)
 	abajo.add_child(_entrada)
 
-func _boton(padre: Node, texto: String, accion: Callable) -> void:
+func _caja(color: Color) -> StyleBoxFlat:
+	var c := StyleBoxFlat.new()
+	c.bg_color = color
+	c.set_corner_radius_all(6)
+	c.set_content_margin_all(8)
+	return c
+
+func _tema() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 18
+	for tipo in ["Button", "OptionButton"]:
+		t.set_stylebox("normal", tipo, _caja(BORDE))
+		t.set_stylebox("hover", tipo, _caja(BORDE.lightened(0.15)))
+		t.set_stylebox("pressed", tipo, _caja(AZUL))
+	t.set_stylebox("normal", "CodeEdit", _caja(PANEL))
+	t.set_stylebox("normal", "RichTextLabel", _caja(PANEL))
+	t.set_stylebox("normal", "LineEdit", _caja(BORDE))
+	return t
+
+func _titulo(texto: String) -> Label:
+	var l := Label.new()
+	l.text = texto
+	l.add_theme_color_override("font_color", Color("5fd9c0"))
+	return l
+
+func _letra(paso: int) -> void:
+	theme.default_font_size = clampi(theme.default_font_size + paso, 12, 32)
+
+func _quitar_marcas() -> void:
+	for i in _editor.get_line_count():
+		_editor.set_line_background_color(i, Color(0, 0, 0, 0))
+
+func _boton(padre: Node, texto: String, accion: Callable, color := Color.TRANSPARENT) -> void:
 	var b := Button.new()
+	if color.a > 0:
+		b.add_theme_stylebox_override("normal", _caja(color))
 	b.text = texto
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(accion)
@@ -179,6 +248,8 @@ func detener() -> void:
 func ejecutar() -> void:
 	detener()
 	_salida.clear()
+	_quitar_marcas()
+	_captura.linea_error = 0
 	_guardar()
 
 	var fuente := _editor.text
@@ -202,6 +273,17 @@ func ejecutar() -> void:
 	_nodo = objeto
 	_viewport.add_child(_nodo)
 	_vista.grab_focus()
+	_escribir("Ejecutando...", Color.PALE_GREEN)
+	# un cuerpo sin dibujo sería invisible: se le pone un cuadro de muestra
+	if _nodo is CollisionObject2D and _nodo.get_child_count() == 0 and not _nodo.has_method("_draw"):
+		var muestra := ColorRect.new()
+		muestra.size = Vector2(40, 40)
+		muestra.position = Vector2(-20, -20)
+		muestra.color = Color("5fd9c0")
+		_nodo.add_child(muestra)
+		if _nodo.position == Vector2.ZERO:
+			_nodo.position = Vector2(_viewport.size) / 2
+		_escribir("Tu cuerpo no tiene dibujo: agregué un cuadro para que puedas verlo.", Color.KHAKI)
 
 func _tiene_extends(fuente: String) -> bool:
 	for linea in fuente.split("\n"):
