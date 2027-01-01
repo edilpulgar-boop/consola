@@ -1,0 +1,50 @@
+name: Publicar en GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+env:
+  VERSION: "4.8"
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Godot y plantillas
+        run: |
+          BASE=https://github.com/godotengine/godot-builds/releases/download/$VERSION-stable
+          wget -q $BASE/Godot_v$VERSION-stable_linux.x86_64.zip
+          wget -q $BASE/Godot_v$VERSION-stable_export_templates.tpz
+          unzip -q Godot_v$VERSION-stable_linux.x86_64.zip -d "$RUNNER_TEMP/godot"
+          mv "$RUNNER_TEMP"/godot/Godot_v* "$RUNNER_TEMP/godot/godot"
+          DEST=~/.local/share/godot/export_templates/$VERSION.stable
+          mkdir -p $DEST
+          unzip -q Godot_v$VERSION-stable_export_templates.tpz -d "$RUNNER_TEMP/tpl"
+          mv "$RUNNER_TEMP"/tpl/templates/* $DEST/
+          rm Godot_v$VERSION-stable_*
+
+      - name: Exportar a web
+        run: |
+          mkdir -p build
+          "$RUNNER_TEMP/godot/godot" --headless --path . --import
+          "$RUNNER_TEMP/godot/godot" --headless --path . --export-debug "Web" build/index.html
+          test -f build/index.wasm
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build
+      - id: deploy
+        uses: actions/deploy-pages@v4
