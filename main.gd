@@ -2,6 +2,7 @@ extends Control
 ## Consola para practicar GDScript 2D: editor, vista 2D y salida.
 
 const Ejemplos := preload("res://ejemplos.gd")
+const Practica := preload("res://practica.gd")
 const GUARDADO := "user://codigo.gd"
 const FONDO := Color("0e1117")
 const PANEL := Color("151a24")
@@ -50,6 +51,7 @@ var _viewport: SubViewport
 var _salida: RichTextLabel
 var _entrada: LineEdit
 var _nodo: Node
+var _practica: VBoxContainer
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -100,6 +102,7 @@ func _crear_interfaz() -> void:
 	lista.item_selected.connect(func(i: int):
 		if i > 0:
 			detener()
+			_practica.libre()
 			_editor.text = Ejemplos.CODIGOS[lista.get_item_text(i)]
 			lista.select(0))
 	barra.add_child(lista)
@@ -108,6 +111,10 @@ func _crear_interfaz() -> void:
 	_boton(barra, "Limpiar salida", func(): _salida.clear())
 	_boton(barra, "A -", func(): _letra(-2))
 	_boton(barra, "A +", func(): _letra(2))
+
+	_practica = Practica.new()
+	_practica.app = self
+	raiz.add_child(_practica)
 
 	var columnas := HSplitContainer.new()
 	columnas.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -317,6 +324,9 @@ func _evaluar(texto: String) -> void:
 # --- Guardar y compartir ---
 
 func _guardar() -> void:
+	if not _practica._id.is_empty():
+		_practica._guardar_actual()
+		return
 	var archivo := FileAccess.open(GUARDADO, FileAccess.WRITE)
 	if archivo:
 		archivo.store_string(_editor.text)
